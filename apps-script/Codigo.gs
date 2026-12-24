@@ -182,7 +182,7 @@ function diagnostico() {
 
   // El correo no se dice, solo si esta puesto: el diagnostico es publico. Sin
   // el, el panel no deja entrar a nadie y los retos no se pueden abrir.
-  resultado.adminPuesto = adminEmail().indexOf('@') !== -1;
+  resultado.adminPuesto = adminEmails().length > 0;
 
   return resultado;
 }
@@ -220,7 +220,7 @@ function verificarToken(idToken) {
 }
 
 /**
- * Correo de la cuenta maestra, la unica que puede tocar los bloqueos.
+ * Correos de las cuentas maestras, las unicas que pueden tocar los bloqueos.
  *
  * NO va escrito en este fichero: esta copia del script esta versionada en un
  * repositorio publico, y ahi el correo seria a la vez una direccion regalada
@@ -230,13 +230,21 @@ function verificarToken(idToken) {
  * Apps Script: Configuracion del proyecto > Propiedades de la secuencia de
  * comandos > ADMIN_EMAIL. Si falta, no manda nadie y los retos se quedan como
  * esten; es el fallo mas prudente de los dos posibles.
+ *
+ * Admite varias cuentas separadas por comas (`uno@gmail.com, dos@gmail.com`),
+ * para que el dia de la boda no dependa todo de un solo movil. Con un unico
+ * correo se comporta como siempre.
  */
-function adminEmail() {
-  return PropertiesService.getScriptProperties().getProperty('ADMIN_EMAIL') || '';
+function adminEmails() {
+  const crudo = PropertiesService.getScriptProperties().getProperty('ADMIN_EMAIL') || '';
+  return crudo
+    .split(',')
+    .map(function (correo) { return correo.trim().toLowerCase(); })
+    .filter(function (correo) { return correo.indexOf('@') !== -1; });
 }
 
 /**
- * Si esta cuenta es la maestra.
+ * Si esta cuenta es una de las maestras.
  *
  * Se compara el correo del token, no el `sub`, para que cambiar de cuenta
  * maestra sea escribir una direccion y no ir a buscar un identificador.
@@ -244,8 +252,7 @@ function adminEmail() {
 function esAdmin(usuario) {
   // Un invitado sin token es el caso comun, y asi ni se toca Properties.
   if (!usuario || !usuario.correo) return false;
-  const admin = adminEmail();
-  return !!admin && usuario.correo.toLowerCase() === admin.toLowerCase();
+  return adminEmails().indexOf(usuario.correo.toLowerCase()) !== -1;
 }
 
 /** Carpeta del invitado, creandola la primera vez. */

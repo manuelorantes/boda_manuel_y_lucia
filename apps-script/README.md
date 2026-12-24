@@ -40,7 +40,8 @@ privado.
   repositorio público, así que el correo de la cuenta maestra se guarda en las
   propiedades del proyecto: **Configuración del proyecto → Propiedades de la
   secuencia de comandos → Añadir propiedad**, clave `ADMIN_EMAIL` y valor el
-  correo. Sin ella el panel no deja entrar a nadie y los retos se quedan como
+  correo. Admite **varias cuentas separadas por comas**
+  (`uno@gmail.com, dos@gmail.com`), y todas tienen los mismos permisos. Sin ella el panel no deja entrar a nadie y los retos se quedan como
   estén, que es el fallo más prudente de los dos posibles.
 
 ## Los retos de los gimnasios
@@ -107,7 +108,8 @@ volver a desplegar la página.
 
 ### Quién puede cambiarlos
 
-Solo la cuenta guardada en la propiedad `ADMIN_EMAIL`. La comprobación es aquí,
+Solo las cuentas guardadas en la propiedad `ADMIN_EMAIL` (una o varias,
+separadas por comas). La comprobación es aquí,
 contra el correo del token que Google ha verificado: la web se limita a
 preguntar y a pintar lo que se le responda.
 

@@ -64,6 +64,38 @@ toca, para no borrar los textos ya escritos.
 | `reto` | Título. **Se puede dejar vacía**: si lo está, manda el texto de la web |
 | `descripcion` | El texto del líder del gimnasio, igual |
 | `actualizado` | Lo escribe el panel; es informativo |
+| `abre` | Opcional. Hora a la que el reto se abre solo (ver abajo) |
+
+### Apertura a una hora fija
+
+En la columna `abre` (la F) se puede escribir cuándo se abre solo un reto:
+basta con la hora (`22:00`), que se entiende del 26 de diciembre de 2026 en
+hora de España, o una fecha y hora completas. Vacía, el reto solo se abre a
+mano.
+
+Cuando llega la hora, la primera petición que recibe el Apps Script desmarca la
+casilla `bloqueado` y escribe `actualizado`. No hay activadores de tiempo que
+autorizar. La copia en caché caduca justo a esa hora, así que no se retrasa los
+30 segundos habituales.
+
+El panel sigue mandando:
+
+- Si se abre a mano antes de la hora, a esa hora no pasa nada.
+- Si se cierra a mano **después** de que se haya abierto solo, se queda cerrado:
+  solo se abre solo una vez, cuando nadie lo ha tocado desde esa hora.
+- Para que no se abra, se borra la hora de la columna.
+
+El diagnóstico (abrir la URL `/exec`) dice en `programados` cuántos quedan por
+abrir y a qué horas, sin decir cuáles. Sirve para comprobar que la hora escrita
+se ha entendido bien.
+
+La respuesta de `retos` lleva esa hora en cada reto bloqueado que la tenga
+(`abre`, solo si todavía no ha pasado) y la hora del servidor (`ahora`). Con eso
+la pantalla de gimnasios pinta una pestaña con la cuenta atrás debajo de cada
+uno, corrigiendo el reloj del móvil si va mal. Al llegar a cero vuelve a
+preguntar al Apps Script (con un retraso al azar de hasta 4 s, para no llegar
+todos a la vez), así que el reto se abre en pantalla sin recargar. Las aperturas
+a mano, en cambio, se ven al recargar.
 
 ### Dónde vive el texto de los retos
 

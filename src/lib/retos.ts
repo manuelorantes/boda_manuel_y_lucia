@@ -23,6 +23,11 @@ export interface EstadoReto {
   /** Titulo, solo si la hoja lo trae escrito. Si no, manda el de la web. */
   reto?: string;
   descripcion?: string;
+  /**
+   * Hora ISO a la que se abre solo, si sigue bloqueado y la hoja tiene hora
+   * en la columna `abre`. Vacio o ausente: no hay hora, solo se abre a mano.
+   */
+  abre?: string;
 }
 
 export interface EstadoBuscado {
@@ -33,6 +38,11 @@ export interface EstadoBuscado {
 interface Respuesta {
   ok: true;
   admin: boolean;
+  /**
+   * Hora del servidor al contestar. Opcional porque un Apps Script anterior a
+   * la cuenta atras no la manda; sin ella se usa el reloj del movil.
+   */
+  ahora?: string;
   retos: EstadoReto[];
   /**
    * Opcional a proposito: si la hoja todavia no tiene la pestana `Buscados`,

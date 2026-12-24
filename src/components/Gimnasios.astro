@@ -104,6 +104,16 @@ const MEDALLAS_DE_LA_LIGA = gimnasios.length;
             </button>
           </div>
 
+          {/*
+            La pestana de la cuenta atras cuelga por debajo de la tarjeta, asi
+            se ve con el reto plegado. Nace oculta: solo el script sabe si el
+            servidor ha mandado hora para este reto.
+          */}
+          <p class="pestana" data-pestana hidden>
+            <span class="pestana-epigrafe">SE ABRE EN</span>
+            <span class="pestana-reloj" data-reloj>--:--:--</span>
+          </p>
+
           <div class="detalle" id={`gym-${g.id}`} hidden>
             {g.dibujo && (
               <div class="dibujo">
@@ -117,7 +127,7 @@ const MEDALLAS_DE_LA_LIGA = gimnasios.length;
               <div class="cartel">
                 <div class="cartel-caja">
                   <p class="epigrafe">RETO BLOQUEADO</p>
-                  <p class="pronto">Se desbloqueará próximamente.</p>
+                  <p class="pronto" data-pronto>Se desbloqueará próximamente.</p>
                 </div>
               </div>
             </div>
@@ -417,6 +427,50 @@ const MEDALLAS_DE_LA_LIGA = gimnasios.length;
 
   .reto[data-hecho] {
     background: rgba(138, 100, 35, 0.1);
+  }
+
+  /*
+    La pestana de la cuenta atras: cuelga del borde de abajo, centrada, y la
+    tarjeta se separa de la siguiente lo que mide para que no la tape.
+    `position: relative` va solo aqui para no mover nada de lo demas.
+  */
+  .reto[data-con-pestana] {
+    position: relative;
+    margin-bottom: 26px;
+  }
+
+  .pestana {
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin: 0;
+    padding: 3px 14px 4px;
+    border: 1px solid var(--dorado);
+    border-top: none;
+    border-radius: 0 0 6px 6px;
+    background: var(--pergamino-claro);
+    white-space: nowrap;
+    transform: translateX(-50%);
+  }
+
+  .pestana[hidden] {
+    display: none;
+  }
+
+  .pestana-epigrafe {
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    color: var(--texto-suave);
+  }
+
+  .pestana-reloj {
+    font-size: 15px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--dorado-oscuro);
   }
 
   /* Un reto bloqueado sigue a la vista, pero se lee como apagado. */
@@ -1007,6 +1061,102 @@ const MEDALLAS_DE_LA_LIGA = gimnasios.length;
 
     const abierto = (reto: HTMLElement) => reto.dataset.bloqueado === undefined;
 
+    /*
+      Cuenta atras de los retos que se abren solos a una hora.
+
+      `desfase` es lo que va el reloj del movil por detras del servidor: hay
+      moviles con la hora mal puesta, y sin esto cada invitado veria abrirse
+      el reto a una hora distinta. Lo fija cada respuesta del Apps Script.
+    */
+    let desfase = 0;
+    const ahora = () => Date.now() + desfase;
+
+    /** Milisegundos a los que se abre cada reto bloqueado que tiene hora. */
+    const horaDeApertura = new Map<HTMLElement, number>();
+
+    const horaEnEspana = new Intl.DateTimeFormat('es-ES', {
+      timeZone: 'Europe/Madrid',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const diaEnEspana = new Intl.DateTimeFormat('es-ES', {
+      timeZone: 'Europe/Madrid',
+      day: 'numeric',
+      month: 'numeric',
+    });
+    const DIA_BODA = '26/12';
+
+    const dosDigitos = (n: number) => String(n).padStart(2, '0');
+
+    const restanteEnTexto = (ms: number) => {
+      const s = Math.ceil(ms / 1000);
+      const dias = Math.floor(s / 86400);
+      const reloj = `${dosDigitos(Math.floor(s / 3600) % 24)}:${dosDigitos(Math.floor(s / 60) % 60)}:${dosDigitos(s % 60)}`;
+      return dias > 0 ? `${dias} d ${reloj}` : reloj;
+    };
+
+    const pintarPestana = (reto: HTMLElement) => {
+      const pestana = reto.querySelector<HTMLElement>('[data-pestana]');
+      const reloj = reto.querySelector<HTMLElement>('[data-reloj]');
+      const hora = horaDeApertura.get(reto);
+
+      if (!pestana || !reloj || hora === undefined) {
+        if (pestana) pestana.hidden = true;
+        delete reto.dataset.conPestana;
+        return;
+      }
+
+      const restante = hora - ahora();
+      reloj.textContent = restante > 0 ? restanteEnTexto(restante) : '¡Ya!';
+      pestana.hidden = false;
+      reto.dataset.conPestana = '';
+    };
+
+    /*
+      Al llegar a cero se le vuelve a preguntar al servidor, que es quien
+      abre el reto: asi se abre en pantalla sin recargar. Con un retraso al
+      azar de hasta 4 s, para que los ciento y pico moviles que miran la misma
+      cuenta atras no lleguen al Apps Script en el mismo segundo, y con un
+      tope de intentos por si alguien lo cierra a mano justo a esa hora.
+    */
+    let preguntando = false;
+    let intentos = 0;
+    const MAX_INTENTOS = 12;
+
+    const preguntarAlServidor = () =>
+      cargarRetos().then((respuesta) => {
+        if (respuesta.ahora) {
+          const servidor = Date.parse(respuesta.ahora);
+          if (!Number.isNaN(servidor)) desfase = servidor - Date.now();
+        }
+        aplicarRetos(respuesta.retos);
+        // Sin la pestana `Buscados` en la hoja la clave no viene. Se deja lo
+        // que hubiera en pantalla en vez de soltarlos a todos de golpe.
+        if (respuesta.buscados) aplicarBuscados(respuesta.buscados);
+      });
+
+    const tictac = () => {
+      let alguno = false;
+      horaDeApertura.forEach((hora, reto) => {
+        pintarPestana(reto);
+        if (hora <= ahora()) alguno = true;
+      });
+
+      if (!alguno || preguntando || intentos >= MAX_INTENTOS) return;
+      preguntando = true;
+      intentos++;
+      setTimeout(() => {
+        preguntarAlServidor()
+          .catch(() => {
+            // Sin cobertura: se reintenta en el siguiente tic.
+          })
+          .finally(() => {
+            // Un respiro entre intentos, por si la hoja tarda en abrirse.
+            setTimeout(() => (preguntando = false), 5000);
+          });
+      }, Math.random() * 4000);
+    };
+
     /**
      * Aplica el estado que manda el servidor: que retos estan abiertos y, si
      * la hoja trae texto propio, con que se pinta la tarjeta.
@@ -1024,6 +1174,22 @@ const MEDALLAS_DE_LA_LIGA = gimnasios.length;
         else delete reto.dataset.bloqueado;
 
         reto.querySelector<HTMLButtonElement>('.medalla')!.disabled = estado.bloqueado;
+
+        const hora = estado.bloqueado && estado.abre ? Date.parse(estado.abre) : NaN;
+        const pronto = reto.querySelector<HTMLElement>('[data-pronto]');
+        if (Number.isNaN(hora)) {
+          horaDeApertura.delete(reto);
+          if (pronto) pronto.textContent = 'Se desbloqueará próximamente.';
+        } else {
+          horaDeApertura.set(reto, hora);
+          const dia = diaEnEspana.format(hora);
+          const cuando = horaEnEspana.format(hora);
+          if (pronto) {
+            pronto.textContent =
+              dia === DIA_BODA ? `Se desbloqueará a las ${cuando}.` : `Se desbloqueará el ${dia} a las ${cuando}.`;
+          }
+        }
+        pintarPestana(reto);
 
         // Un lector de pantalla no ve el desenfoque y leeria el reto entero,
         // asi que cuando esta bloqueado se le deja solo el cartel.
@@ -1156,13 +1322,9 @@ const MEDALLAS_DE_LA_LIGA = gimnasios.length;
     const cazadosGuardados = buscadosGuardados();
     if (cazadosGuardados) aplicarBuscados(cazadosGuardados);
 
-    cargarRetos()
-      .then((respuesta) => {
-        aplicarRetos(respuesta.retos);
-        // Sin la pestana `Buscados` en la hoja la clave no viene. Se deja lo
-        // que hubiera en pantalla en vez de soltarlos a todos de golpe.
-        if (respuesta.buscados) aplicarBuscados(respuesta.buscados);
-      })
+    setInterval(tictac, 1000);
+
+    preguntarAlServidor()
       .catch(() => {
         // Sin cobertura se queda lo ultimo conocido. No se avisa: el invitado
         // no puede hacer nada al respecto y los retos se leen igual.

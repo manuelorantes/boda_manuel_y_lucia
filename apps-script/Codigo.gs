@@ -76,6 +76,14 @@ const BUSCADOS_INICIALES = [
 const CACHE_RETOS = 30;
 
 /**
+ * Dia y zona horaria de la boda, para la columna `abre` de la pestana
+ * Gimnasios. Si en esa columna se escribe solo una hora (`22:00`), se entiende
+ * que es de este dia y en hora de Espana, sea cual sea la zona de la hoja.
+ */
+const DIA_BODA = '2026-12-26';
+const ZONA_BODA = 'Europe/Madrid';
+
+/**
  * Abrir la URL /exec en el navegador es un GET, y sin esto Apps Script
  * contesta "Funcion de script no encontrada: doGet", que parece que algo se ha
  * roto cuando no lo esta.
@@ -178,6 +186,21 @@ function diagnostico() {
       : 'ERROR: no existe ' + HOJA_BUSCADOS + ' o esta vacia; ejecuta prepararBuscados()';
   } catch (err) {
     resultado.buscados = 'ERROR: ' + String(err);
+  }
+
+  // Cuantos y cuando, para comprobar que las horas de la hoja se han entendido
+  // bien. La hora de cada reto ya es publica: la lleva `retos` para pintar su
+  // cuenta atras.
+  try {
+    const pendientes = filasGimnasios()
+      .filter(function (f) { return f.bloqueado && f.abre && f.abre > new Date(); })
+      .map(function (f) { return Utilities.formatDate(f.abre, ZONA_BODA, 'dd/MM HH:mm'); })
+      .sort();
+    resultado.programados = pendientes.length
+      ? pendientes.length + ' por abrir (' + pendientes.join(', ') + ', hora de Espana)'
+      : 'ninguno por abrir';
+  } catch (err) {
+    resultado.programados = 'ERROR: ' + String(err);
   }
 
   // El correo no se dice, solo si esta puesto: el diagnostico es publico. Sin
@@ -382,17 +405,23 @@ function retos(usuario) {
   let lista = cache.get('retos');
 
   if (!lista) {
+    const filas = abrirProgramados(filasGimnasios());
+    const momento = new Date();
     lista = JSON.stringify(
-      filasGimnasios().map(function (fila) {
+      filas.map(function (fila) {
         return {
           id: fila.id,
           bloqueado: fila.bloqueado,
           reto: fila.reto,
           descripcion: fila.descripcion,
+          // Solo si sigue cerrado y la hora no ha pasado: es para pintar la
+          // cuenta atras. Un reto bloqueado con la hora ya pasada es que lo
+          // han vuelto a cerrar a mano, y no hay nada que contar.
+          abre: fila.bloqueado && fila.abre && fila.abre > momento ? fila.abre.toISOString() : '',
         };
       }),
     );
-    cache.put('retos', lista, CACHE_RETOS);
+    cache.put('retos', lista, segundosDeCache(filas));
   }
 
   // Los atrapados viajan en la misma respuesta: los pinta la misma pantalla
@@ -410,7 +439,14 @@ function retos(usuario) {
   }
 
   // `admin` va fuera de la cache: depende de quien pregunte, la lista no.
-  const respuesta = { ok: true, admin: esAdmin(usuario), retos: JSON.parse(lista) };
+  // `ahora` tambien, y es la hora del servidor: la web la usa para corregir
+  // el reloj del movil, que no siempre esta en hora, al contar hasta `abre`.
+  const respuesta = {
+    ok: true,
+    admin: esAdmin(usuario),
+    ahora: new Date().toISOString(),
+    retos: JSON.parse(lista),
+  };
 
   // Sin la pestana `Buscados` se contesta sin la clave, y la web se comporta
   // como si no hubiera ninguno atrapado. Asi una hoja a la que todavia no se
@@ -418,6 +454,80 @@ function retos(usuario) {
   if (atrapados) respuesta.buscados = JSON.parse(atrapados);
 
   return respuesta;
+}
+
+/**
+ * Si un reto tiene hora en la columna `abre`, se considera pendiente de
+ * abrirse cuando:
+ *
+ * - sigue bloqueado,
+ * - esa hora ya ha llegado,
+ * - y nadie lo ha tocado desde el panel despues de esa hora.
+ *
+ * La tercera condicion es la que deja mandar a los novios: si a las 22:05
+ * vuelven a cerrar un reto que se abrio solo a las 22:00, `actualizado` queda
+ * por delante de la hora y ya no se vuelve a abrir. Y si lo abren a mano antes
+ * de tiempo, a su hora no pasa nada porque ya esta abierto.
+ */
+function pendienteDeAbrir(fila, ahora) {
+  if (!fila.bloqueado || !fila.abre || fila.abre > ahora) return false;
+  return !fila.actualizado || fila.actualizado < fila.abre;
+}
+
+/**
+ * Abre los retos cuya hora ha llegado, escribiendolo en la hoja.
+ *
+ * No hay disparador de tiempo: lo hace la primera peticion que llega despues
+ * de la hora, que el dia de la boda es cuestion de segundos. Asi no hay que
+ * autorizar ni mantener activadores. Mientras nadie pregunte no se escribe,
+ * pero tampoco hay nadie mirando el candado.
+ *
+ * Se escribe en la hoja y no solo en la respuesta para que el panel, la
+ * casilla de la hoja y los invitados digan lo mismo, y para que cerrarlo
+ * despues a mano funcione igual que con cualquier otro reto.
+ */
+function abrirProgramados(filas) {
+  const ahora = new Date();
+  if (!filas.some(function (f) { return pendienteDeAbrir(f, ahora); })) return filas;
+
+  // Para el invitado se abre ya, aunque no se consiga escribir: el proximo
+  // que pregunte lo volvera a intentar.
+  filas.forEach(function (f) {
+    if (pendienteDeAbrir(f, ahora)) f.bloqueado = false;
+  });
+
+  // tryLock y no waitLock: a la hora en punto pueden llegar decenas de
+  // peticiones a la vez y basta con que escriba una. Dentro del candado se
+  // vuelve a leer la hoja, por si el panel la ha cambiado entretanto.
+  const candado = LockService.getScriptLock();
+  if (!candado.tryLock(3000)) return filas;
+  try {
+    const hoja = hojaGimnasios();
+    filasGimnasios().forEach(function (fila) {
+      if (!pendienteDeAbrir(fila, ahora)) return;
+      hoja.getRange(fila.numero, 2).setValue(false);
+      hoja.getRange(fila.numero, 5).setValue(ahora);
+    });
+  } finally {
+    candado.releaseLock();
+  }
+
+  return filas;
+}
+
+/**
+ * Cuanto guardar la lista. Lo normal es medio minuto, pero si un reto se abre
+ * antes, la copia caduca justo a esa hora: si no, a las 22:00 en punto los
+ * invitados seguirian viendo el candado hasta 30 segundos mas.
+ */
+function segundosDeCache(filas) {
+  const ahora = new Date();
+  let segundos = CACHE_RETOS;
+  filas.forEach(function (f) {
+    if (!f.bloqueado || !f.abre || f.abre <= ahora) return;
+    segundos = Math.min(segundos, Math.ceil((f.abre - ahora) / 1000));
+  });
+  return Math.max(1, segundos);
 }
 
 /**
@@ -551,23 +661,58 @@ function filasGimnasios() {
   const hoja = hojaGimnasios();
   if (!hoja) return [];
 
+  const zonaHoja = SpreadsheetApp.getActive().getSpreadsheetTimeZone();
+
   return hoja
     .getDataRange()
     .getValues()
-    .slice(1)
-    .filter(function (fila) {
-      return String(fila[0]).trim();
+    .map(function (fila, i) {
+      // Numero de fila en la hoja (la cabecera es la 1), para poder escribir.
+      return { fila: fila, numero: i + 1 };
     })
-    .map(function (fila) {
+    .slice(1)
+    .filter(function (f) {
+      return String(f.fila[0]).trim();
+    })
+    .map(function (f) {
+      const fila = f.fila;
       return {
+        numero: f.numero,
         id: String(fila[0]).trim(),
         // La casilla admite TRUE de la hoja o el texto "si": se edita a mano
         // desde el movil y ahi es facil escribir una cosa por la otra.
         bloqueado: fila[1] === true || /^(true|si|sí|1|x)$/i.test(String(fila[1]).trim()),
         reto: String(fila[2] || ''),
         descripcion: String(fila[3] || ''),
+        actualizado: fila[4] instanceof Date ? fila[4] : null,
+        abre: horaDeApertura(fila[5], zonaHoja),
       };
     });
+}
+
+/**
+ * Interpreta la columna `abre`. Vale una fecha y hora completa o solo la hora
+ * (`22:00`), que se entiende del dia de la boda en hora de Espana. Cualquier
+ * otra cosa, o la casilla vacia, es que el reto no se abre solo.
+ *
+ * Al escribir `22:00` en una celda, Sheets la convierte en una hora suelta,
+ * que llega aqui como una fecha del 30/12/1899. Por eso se mira el ano: si es
+ * de antes de 1900, solo cuenta la hora, leida en la zona de la hoja que es en
+ * la que se escribio.
+ */
+function horaDeApertura(valor, zonaHoja) {
+  let hora = '';
+
+  if (valor instanceof Date) {
+    if (valor.getFullYear() >= 1900) return valor;
+    hora = Utilities.formatDate(valor, zonaHoja, 'HH:mm');
+  } else {
+    const texto = String(valor || '').trim().match(/^(\d{1,2})[:.h](\d{2})/);
+    if (!texto) return null;
+    hora = ('0' + texto[1]).slice(-2) + ':' + texto[2];
+  }
+
+  return Utilities.parseDate(DIA_BODA + ' ' + hora, ZONA_BODA, 'yyyy-MM-dd HH:mm');
 }
 
 function hojaGimnasios() {
@@ -583,9 +728,9 @@ function prepararGimnasios() {
   if (hojaGimnasios()) return 'La pestana ' + HOJA_GIMNASIOS + ' ya existe: no se toca.';
 
   const hoja = SpreadsheetApp.getActive().insertSheet(HOJA_GIMNASIOS);
-  hoja.appendRow(['id', 'bloqueado', 'reto', 'descripcion', 'actualizado']);
+  hoja.appendRow(['id', 'bloqueado', 'reto', 'descripcion', 'actualizado', 'abre']);
   GIMNASIOS_INICIALES.forEach(function (g) {
-    hoja.appendRow([g[0], g[1], '', '', new Date()]);
+    hoja.appendRow([g[0], g[1], '', '', new Date(), '']);
   });
   hoja.setFrozenRows(1);
   hoja.getRange(2, 2, GIMNASIOS_INICIALES.length, 1).insertCheckboxes();

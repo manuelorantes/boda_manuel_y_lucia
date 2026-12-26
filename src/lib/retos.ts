@@ -15,7 +15,7 @@
  * corregir una errata el mismo dia sin volver a desplegar.
  */
 import { llamar } from './appsScript';
-import type { Usuario } from './pokedex';
+import { credenciales, type Usuario } from './pokedex';
 
 export interface EstadoReto {
   id: string;
@@ -96,8 +96,11 @@ export function buscadosGuardados(): EstadoBuscado[] | null {
  * cuenta. El token solo cambia una cosa: si la respuesta viene con `admin`,
  * que es lo que el panel necesita saber.
  */
-export async function cargarRetos(idToken?: string): Promise<Respuesta> {
-  const respuesta = await llamar<Respuesta>({ accion: 'retos', idToken });
+export async function cargarRetos(usuario?: Usuario): Promise<Respuesta> {
+  const respuesta = await llamar<Respuesta>({
+    accion: 'retos',
+    ...(usuario ? credenciales(usuario) : {}),
+  });
   guardar(CLAVE_RETOS, respuesta.retos);
   if (respuesta.buscados) guardar(CLAVE_BUSCADOS, respuesta.buscados);
   return respuesta;
@@ -107,7 +110,7 @@ export async function cargarRetos(idToken?: string): Promise<Respuesta> {
 export function cambiarRetos(usuario: Usuario, cambios: { id: string; bloqueado: boolean }[]) {
   return llamar<Respuesta>({
     accion: 'bloquear',
-    idToken: usuario.idToken,
+    ...credenciales(usuario),
     cambios,
   });
 }
@@ -119,7 +122,43 @@ export function cambiarRetos(usuario: Usuario, cambios: { id: string; bloqueado:
 export function cambiarBuscados(usuario: Usuario, cambios: { id: string; atrapado: boolean }[]) {
   return llamar<Respuesta>({
     accion: 'atrapar',
-    idToken: usuario.idToken,
+    ...credenciales(usuario),
     cambios,
+  });
+}
+
+export interface Jugador {
+  /** Identificador de Google. Solo lo reciben las cuentas maestras. */
+  id: string;
+  nombre: string;
+  capturas: number;
+  /** Los retos cuya medalla ha marcado el invitado en su movil. */
+  medallas: string[];
+  /** Puntos puestos a mano por los novios, por reto. Sin clave: sin puntuar. */
+  puntos: Record<string, number>;
+  /** Ultima vez que subio una foto o marco una medalla, en ISO. */
+  ultima: string;
+}
+
+/** Clasificacion de capturas y medallas. Solo para la cuenta maestra. */
+export function cargarClasificacion(usuario: Usuario) {
+  return llamar<{ ok: true; jugadores: Jugador[] }>({
+    accion: 'clasificacion',
+    ...credenciales(usuario),
+  });
+}
+
+/**
+ * Pone (o quita, con `null`) los puntos de un reto puntuable a un invitado.
+ * Solo para la cuenta maestra.
+ */
+export function puntuar(usuario: Usuario, jugador: Jugador, reto: string, puntos: number | null) {
+  return llamar<{ ok: true }>({
+    accion: 'puntuar',
+    ...credenciales(usuario),
+    jugador: jugador.id,
+    nombre: jugador.nombre,
+    reto,
+    puntos,
   });
 }

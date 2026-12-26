@@ -1,0 +1,546 @@
+---
+/**
+ * Puntuacion a mano de los retos con `puntosMaximos` (el gimnasio de
+ * Alakazam): los novios le ponen a cada invitado de 0 al maximo, y eso suma
+ * en /clasificacion en vez de la medalla. Solo para las cuentas maestras.
+ *
+ * Como /panel y /clasificacion, NADA de la invitacion enlaza aqui, y lo que
+ * protege no es la URL: el Apps Script solo da la lista y solo acepta puntos
+ * de las cuentas de ADMIN_EMAIL.
+ */
+import Layout from '../layouts/Layout.astro';
+import { PUNTUABLES } from '../lib/puntuacion';
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+
+// Hoy solo hay uno (el gimnasio 5). Si hubiera mas, esta pagina puntua el
+// primero; la clasificacion ya los suma todos.
+const reto = PUNTUABLES[0];
+---
+
+<Layout title={`Puntos · ${reto?.gimnasio ?? ''} · Lucía & Manuel`}>
+  <section class="pagina">
+    <div class="marco-exterior"></div>
+    <div class="marco-interior"></div>
+
+    <div class="barra">
+      <a class="volver" href={`${base}/panel/`}>← Al panel</a>
+      <span class="firma">LUCÍA &amp; MANUEL</span>
+    </div>
+
+    <div class="titulo">
+      <h1>Puntos del {reto?.gimnasio.toLowerCase()}</h1>
+      <p class="subtitulo">{reto?.reto}</p>
+    </div>
+
+    <div class="paso" data-paso="entrar">
+      <p class="explicacion">Entra con la cuenta de los novios para poner los puntos.</p>
+      <div class="boton-google" data-boton-google></div>
+      <noscript>
+        <p class="explicacion">Esta página necesita JavaScript.</p>
+      </noscript>
+    </div>
+
+    <div class="paso" data-paso="denegado" hidden>
+      <p class="explicacion">Esta cuenta no puede poner puntos.</p>
+      <button class="boton-linea" type="button" data-salir>Salir</button>
+    </div>
+
+    <div class="paso" data-paso="puntos" hidden>
+      <p class="explicacion">
+        Toca los puntos de cada persona, de 0 a {reto?.puntosMaximos}. Se guardan al momento. Para
+        quitarlos, toca otra vez el mismo número.
+      </p>
+
+      <input
+        class="buscador"
+        type="search"
+        placeholder="Buscar por nombre"
+        aria-label="Buscar por nombre"
+        autocomplete="off"
+        data-buscador
+      />
+
+      <div class="cabecera-lista">
+        <span class="epigrafe">INVITADOS</span>
+        <span data-cuenta-puntuados></span>
+      </div>
+
+      <ul class="puntuaciones" data-puntuaciones data-reto={reto?.id} data-maximo={reto?.puntosMaximos}>
+      </ul>
+
+      <p class="pie-capturas">
+        Salen todos los que han entrado con Google en la Pokédex. «Ha marcado la medalla» es que la ha
+        tocado en su móvil: no cuenta, solo sirve de pista.
+      </p>
+
+      <p class="aviso" data-aviso hidden></p>
+
+      <div class="acciones">
+        <button class="boton-linea" type="button" data-actualizar>Actualizar lista</button>
+      </div>
+
+      <div class="pie-panel">
+        <a class="boton-solido" href={`${base}/clasificacion/`}>Ver clasificación</a>
+        <a class="boton-linea" href={`${base}/panel/`}>Volver al panel</a>
+        <button class="boton-linea" type="button" data-salir>Salir</button>
+      </div>
+    </div>
+  </section>
+</Layout>
+
+<script>
+  import { identificarse, usuarioGuardado, cerrarSesion, type Usuario } from '../lib/pokedex';
+  import { explicar } from '../lib/appsScript';
+  import { cargarClasificacion, puntuar, type Jugador } from '../lib/retos';
+
+  const seccion = document.querySelector<HTMLElement>('.pagina');
+  const lista = document.querySelector<HTMLUListElement>('[data-puntuaciones]');
+
+  if (seccion && lista) {
+    const reto = lista.dataset.reto!;
+    const maximo = Number(lista.dataset.maximo) || 0;
+
+    const pasos = new Map<string, HTMLElement>();
+    seccion.querySelectorAll<HTMLElement>('[data-paso]').forEach((p) => {
+      pasos.set(p.dataset.paso!, p);
+    });
+
+    const aviso = seccion.querySelector<HTMLElement>('[data-aviso]');
+    const buscador = seccion.querySelector<HTMLInputElement>('[data-buscador]');
+    const cuenta = seccion.querySelector<HTMLElement>('[data-cuenta-puntuados]');
+
+    let usuario: Usuario | null = usuarioGuardado();
+    let jugadores: Jugador[] = [];
+
+    /*
+      Lo que se ha tocado y el servidor todavia no ha confirmado. Manda sobre
+      lo que traiga un refresco de la lista: si no, refrescar a mitad de
+      guardar desharia en pantalla el toque que se acaba de dar.
+    */
+    const enVuelo = new Map<string, number | null>();
+
+    const mostrar = (paso: string) => {
+      for (const [nombre, elemento] of pasos) elemento.hidden = nombre !== paso;
+    };
+
+    const avisar = (texto: string) => {
+      if (!aviso) return;
+      aviso.textContent = texto;
+      aviso.hidden = !texto;
+    };
+
+    const notaDe = (j: Jugador): number | undefined =>
+      enVuelo.has(j.id) ? (enVuelo.get(j.id) ?? undefined) : j.puntos[reto];
+
+    // Sin tildes ni mayusculas, para que "maria" encuentre a "María".
+    const normalizar = (texto: string) =>
+      texto
+        .normalize('NFD')
+        .replace(/[̀-ͯ]/g, '')
+        .toLowerCase();
+
+    const pintar = () => {
+      const filtro = normalizar(buscador?.value.trim() ?? '');
+      const ordenados = [...jugadores].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+      const visibles = ordenados.filter((j) => !filtro || normalizar(j.nombre).includes(filtro));
+
+      lista.replaceChildren(
+        ...visibles.map((j) => {
+          const fila = document.createElement('li');
+          fila.className = 'invitado';
+          const nota = notaDe(j);
+
+          const texto = document.createElement('span');
+          texto.className = 'quien';
+          texto.textContent = j.nombre;
+          if (j.medallas.includes(reto)) {
+            const pista = document.createElement('span');
+            pista.className = 'pista';
+            pista.textContent = 'Ha marcado la medalla';
+            texto.append(pista);
+          }
+
+          const botones = document.createElement('span');
+          botones.className = 'notas';
+          botones.setAttribute('role', 'group');
+          botones.setAttribute('aria-label', `Puntos de ${j.nombre}`);
+
+          for (let n = 0; n <= maximo; n++) {
+            const boton = document.createElement('button');
+            boton.type = 'button';
+            boton.className = 'nota';
+            boton.textContent = String(n);
+            boton.setAttribute('aria-pressed', String(nota === n));
+            if (enVuelo.has(j.id) && nota === n) boton.dataset.guardando = '';
+            boton.addEventListener('click', () => void poner(j, nota === n ? null : n));
+            botones.append(boton);
+          }
+
+          fila.append(texto, botones);
+          return fila;
+        }),
+      );
+
+      if (!visibles.length) {
+        const vacia = document.createElement('li');
+        vacia.className = 'vacia';
+        vacia.textContent = jugadores.length
+          ? 'Nadie con ese nombre.'
+          : 'Todavía no ha entrado nadie con Google.';
+        lista.append(vacia);
+      }
+
+      if (cuenta) {
+        const puntuados = jugadores.filter((j) => notaDe(j) !== undefined).length;
+        cuenta.textContent = `${puntuados} de ${jugadores.length} con puntos`;
+      }
+    };
+
+    /** Guarda la nota de uno. Se pinta ya y se deshace si el servidor falla. */
+    const poner = async (j: Jugador, puntos: number | null) => {
+      if (!usuario) return;
+      avisar('');
+      enVuelo.set(j.id, puntos);
+      pintar();
+
+      try {
+        await puntuar(usuario, j, reto, puntos);
+        if (puntos === null) delete j.puntos[reto];
+        else j.puntos[reto] = puntos;
+      } catch (error) {
+        avisar(`No se han guardado los puntos de ${j.nombre}. ${explicar(error)}`);
+      }
+
+      // Solo si nadie ha vuelto a tocar a este invitado mientras tanto.
+      if (enVuelo.get(j.id) === puntos) enVuelo.delete(j.id);
+      pintar();
+    };
+
+    let cargando = false;
+    const actualizar = async () => {
+      if (!usuario || cargando) return;
+      cargando = true;
+      try {
+        const respuesta = await cargarClasificacion(usuario);
+        jugadores = respuesta.jugadores;
+        pintar();
+      } catch (error) {
+        avisar(explicar(error));
+      } finally {
+        cargando = false;
+      }
+    };
+
+    buscador?.addEventListener('input', pintar);
+    seccion
+      .querySelector<HTMLButtonElement>('[data-actualizar]')
+      ?.addEventListener('click', () => void actualizar());
+
+    // Cada minuto, para que aparezca quien acaba de entrar con Google.
+    setInterval(() => {
+      if (document.visibilityState === 'visible' && !pasos.get('puntos')?.hidden) void actualizar();
+    }, 60000);
+
+    const pedirEntrada = () => {
+      const destino = seccion.querySelector<HTMLElement>('[data-boton-google]');
+      if (destino) void identificarse(destino).then(entrar);
+    };
+
+    /** Pide la lista: es el propio servidor el que dice si esta cuenta manda. */
+    const entrar = async (nuevo: Usuario) => {
+      usuario = nuevo;
+
+      try {
+        const respuesta = await cargarClasificacion(nuevo);
+        jugadores = respuesta.jugadores;
+        pintar();
+        mostrar('puntos');
+      } catch (error) {
+        const codigo = error instanceof Error ? error.message : '';
+        // Sin pase, lo normal es que el token de Google haya caducado (dura
+        // una hora), no que la cuenta no mande: se pide entrar otra vez.
+        if (codigo === 'auth' || (codigo === 'permiso' && !nuevo.sesion)) {
+          cerrarSesion();
+          usuario = null;
+          mostrar('entrar');
+          pedirEntrada();
+          return;
+        }
+        if (codigo !== 'permiso') avisar(explicar(error));
+        mostrar('denegado');
+      }
+    };
+
+    seccion.querySelectorAll<HTMLButtonElement>('[data-salir]').forEach((boton) => {
+      boton.addEventListener('click', () => {
+        cerrarSesion();
+        usuario = null;
+        jugadores = [];
+        mostrar('entrar');
+        pedirEntrada();
+      });
+    });
+
+    if (usuario) void entrar(usuario);
+    else pedirEntrada();
+  }
+</script>
+
+<style>
+  .pagina {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    min-height: 100vh;
+    padding: 22px 18px 40px;
+  }
+
+  .marco-exterior,
+  .marco-interior {
+    position: absolute;
+    pointer-events: none;
+  }
+
+  .marco-exterior {
+    inset: 10px;
+    border: 1.5px solid var(--dorado);
+  }
+
+  .marco-interior {
+    inset: 15px;
+    border: 0.5px solid rgba(163, 121, 42, 0.55);
+  }
+
+  .barra {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 10px 0;
+  }
+
+  .volver {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 6px;
+    font-size: 13px;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+  }
+
+  .firma {
+    font-size: 11px;
+    letter-spacing: 0.2em;
+    color: var(--dorado);
+  }
+
+  .titulo {
+    position: relative;
+    text-align: center;
+  }
+
+  .titulo h1 {
+    margin: 0;
+    font-family: var(--script);
+    font-size: 40px;
+    font-weight: 400;
+    line-height: 1;
+    color: var(--dorado-oscuro);
+  }
+
+  .subtitulo {
+    margin: 8px 0 0;
+    font-size: 15px;
+    color: var(--texto-suave);
+  }
+
+  .paso {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 0 10px;
+  }
+
+  .explicacion {
+    margin: 0;
+    padding: 14px 16px;
+    border: 1px solid var(--dorado);
+    background: rgba(255, 250, 238, 0.55);
+    font-size: 15px;
+    line-height: 1.5;
+    text-align: center;
+    text-wrap: pretty;
+  }
+
+  .boton-google {
+    display: flex;
+    justify-content: center;
+  }
+
+  .cabecera-lista {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+
+  .epigrafe {
+    font-size: 11px;
+    letter-spacing: 0.24em;
+    color: var(--dorado-oscuro);
+  }
+
+  .cabecera-lista span:last-child {
+    font-size: 15px;
+    color: var(--texto-suave);
+  }
+
+  .pie-capturas {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--texto-suave);
+    text-align: center;
+  }
+
+  .acciones {
+    display: flex;
+    gap: 10px;
+  }
+
+  .acciones .boton-linea {
+    flex: 1;
+  }
+
+  .aviso {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.4;
+    color: var(--dorado-oscuro);
+    text-align: center;
+  }
+
+  .pie-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    align-items: center;
+    margin-top: 6px;
+  }
+
+  .boton-linea {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 46px;
+    padding: 0 22px;
+    border: 1px solid var(--dorado);
+    background: transparent;
+    color: var(--dorado-oscuro);
+    font-size: 12px;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    cursor: pointer;
+  }
+
+  .boton-solido {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 50px;
+    padding: 0 28px;
+    border: 1px solid var(--dorado-oscuro);
+    background: var(--dorado-oscuro);
+    color: var(--sobre-dorado);
+    font-size: 13px;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+  }
+
+  .boton-solido:hover {
+    color: var(--sobre-dorado);
+  }
+
+  .buscador {
+    min-height: 46px;
+    padding: 0 14px;
+    border: 1px solid var(--dorado);
+    background: rgba(255, 250, 238, 0.7);
+    color: var(--texto);
+    font-family: inherit;
+    font-size: 16px;
+  }
+
+  /*
+    Las filas las crea el script, y a esas no llegan los estilos con ambito de
+    Astro: por eso van con :global, colgadas de la lista para no salirse de ella.
+  */
+  .puntuaciones {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .puntuaciones :global(.invitado) {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 0;
+    border-bottom: 0.5px solid rgba(163, 121, 42, 0.4);
+  }
+
+  .puntuaciones :global(.quien) {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 16px;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+
+  .puntuaciones :global(.pista) {
+    flex: none;
+    font-size: 12px;
+    color: var(--texto-suave);
+  }
+
+  .puntuaciones :global(.notas) {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .puntuaciones :global(.nota) {
+    min-height: 44px;
+    border: 1px solid var(--dorado);
+    background: transparent;
+    color: var(--dorado-oscuro);
+    font-family: inherit;
+    font-size: 18px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .puntuaciones :global(.nota[aria-pressed='true']) {
+    background: var(--dorado-oscuro);
+    color: var(--sobre-dorado);
+  }
+
+  /* Mientras el servidor no confirma, el elegido se ve a medio tono. */
+  .puntuaciones :global(.nota[data-guardando]) {
+    opacity: 0.6;
+  }
+
+  .puntuaciones :global(.vacia) {
+    padding: 14px 0;
+    font-size: 15px;
+    text-align: center;
+    color: var(--texto-suave);
+  }
+</style>

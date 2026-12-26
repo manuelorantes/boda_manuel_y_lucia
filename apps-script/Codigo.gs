@@ -32,6 +32,15 @@ const CLIENT_ID = '464845944511-jfk0lo638e0s794q7upoe13k2pjgijhk.apps.googleuser
 const HOJA = 'Capturas';
 const HOJA_GIMNASIOS = 'Gimnasios';
 const HOJA_BUSCADOS = 'Buscados';
+const HOJA_MEDALLAS = 'Medallas';
+const HOJA_PUNTOS = 'Puntos';
+
+/**
+ * Retos que no dan una medalla de 1 punto, sino los puntos que pongan los
+ * novios a mano, de 0 al maximo. Tiene que coincidir con `puntosMaximos` en
+ * `src/data/pokedex.ts`.
+ */
+const PUNTOS_MAXIMOS = { alakazam: 5 };
 const MAX_BYTES = 700 * 1024; // por foto; llegan recortadas a 480 px
 
 /**
@@ -110,13 +119,24 @@ function doPost(e) {
     // a todo el mundo y el invitado no tiene cuenta. Si viene token se mira
     // igualmente, porque el panel necesita saber si quien pregunta manda.
     if (peticion.accion === 'retos') {
-      return json(retos(peticion.idToken ? verificarToken(peticion.idToken) : null));
+      return json(retos(peticion.idToken || peticion.sesion ? identificar(peticion) : null));
     }
 
-    const usuario = verificarToken(peticion.idToken);
+    const usuario = identificar(peticion);
     if (!usuario) return json({ ok: false, error: 'auth' });
 
     switch (peticion.accion) {
+      case 'sesion':
+        // Solo con un token de Google recien emitido: es el que demuestra
+        // quien es. Un pase no sirve para sacar otro pase.
+        if (!usuario.porGoogle) return json({ ok: false, error: 'auth' });
+        return json({ ok: true, sesion: firmarSesion(usuario) });
+      case 'medallas':
+        return json(guardarMedallasDe(usuario, peticion));
+      case 'clasificacion':
+        return json(clasificacion(usuario));
+      case 'puntuar':
+        return json(puntuar(usuario, peticion));
       case 'guardar':
         return json(guardar(usuario, peticion));
       case 'quitar':
@@ -243,6 +263,87 @@ function verificarToken(idToken) {
 }
 
 /**
+ * Quien hace la peticion: por el pase de sesion si lo trae, o por el token de
+ * Google.
+ *
+ * El token de Google caduca a la hora, y una boda dura bastante mas: sin el
+ * pase, quien entrara a las seis no podria subir fotos a las ocho sin volver
+ * a identificarse. Por eso, al entrar, la web cambia el token por un pase
+ * propio (accion `sesion`) que firma este script y que vale todo el dia.
+ */
+function identificar(peticion) {
+  if (peticion.sesion) return verificarSesion(peticion.sesion);
+  const usuario = verificarToken(peticion.idToken);
+  if (usuario) usuario.porGoogle = true;
+  return usuario;
+}
+
+/**
+ * Clave con la que se firman los pases. Vive en las propiedades del
+ * proyecto, como ADMIN_EMAIL, y se crea sola la primera vez. Borrarla o
+ * cambiarla invalida todos los pases: cada invitado tendria que volver a
+ * entrar con Google una vez.
+ */
+function secretoSesion() {
+  const propiedades = PropertiesService.getScriptProperties();
+  let secreto = propiedades.getProperty('SESION_SECRETO');
+  if (secreto) return secreto;
+
+  // Con candado: si dos invitados entran a la vez la primera vez, que no se
+  // inventen dos claves distintas y una deje sin valor los pases de la otra.
+  const candado = LockService.getScriptLock();
+  candado.waitLock(10000);
+  try {
+    secreto = propiedades.getProperty('SESION_SECRETO');
+    if (!secreto) {
+      secreto = Utilities.getUuid() + Utilities.getUuid();
+      propiedades.setProperty('SESION_SECRETO', secreto);
+    }
+  } finally {
+    candado.releaseLock();
+  }
+  return secreto;
+}
+
+/** Huella del correo, para reconocer a la cuenta maestra sin llevar el correo. */
+function huellaCorreo(correo) {
+  if (!correo) return '';
+  const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(correo).toLowerCase());
+  return Utilities.base64EncodeWebSafe(bytes);
+}
+
+function firma(datos) {
+  return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(datos, secretoSesion()));
+}
+
+/**
+ * El pase: quien es (sub y nombre) y la huella de su correo, firmados. Lleva
+ * la huella y no el correo para que la web siga sin conocer el correo de
+ * nadie, y aun asi el panel reconozca a las cuentas maestras todo el dia.
+ */
+function firmarSesion(usuario) {
+  const datos = Utilities.base64EncodeWebSafe(
+    JSON.stringify({ s: usuario.sub, n: usuario.nombre, c: huellaCorreo(usuario.correo) }),
+    Utilities.Charset.UTF_8,
+  );
+  return datos + '.' + firma(datos);
+}
+
+function verificarSesion(sesion) {
+  const partes = String(sesion).split('.');
+  if (partes.length !== 2 || firma(partes[0]) !== partes[1]) return null;
+  try {
+    const datos = JSON.parse(
+      Utilities.newBlob(Utilities.base64DecodeWebSafe(partes[0])).getDataAsString('UTF-8'),
+    );
+    if (!datos.s) return null;
+    return { sub: String(datos.s), nombre: String(datos.n || 'Invitado').slice(0, 80), correo: '', huella: String(datos.c || '') };
+  } catch (err) {
+    return null;
+  }
+}
+
+/**
  * Correos de las cuentas maestras, las unicas que pueden tocar los bloqueos.
  *
  * NO va escrito en este fichero: esta copia del script esta versionada en un
@@ -274,8 +375,161 @@ function adminEmails() {
  */
 function esAdmin(usuario) {
   // Un invitado sin token es el caso comun, y asi ni se toca Properties.
-  if (!usuario || !usuario.correo) return false;
-  return adminEmails().indexOf(usuario.correo.toLowerCase()) !== -1;
+  if (!usuario) return false;
+  if (usuario.correo) return adminEmails().indexOf(usuario.correo.toLowerCase()) !== -1;
+  // Con pase se compara la huella. Si se quita un correo de ADMIN_EMAIL, su
+  // pase deja de mandar en ese mismo momento.
+  if (usuario.huella) return adminEmails().map(huellaCorreo).indexOf(usuario.huella) !== -1;
+  return false;
+}
+
+/**
+ * Las medallas de un invitado. En el movil siguen siendo suyas: esto es una
+ * copia para la clasificacion (/clasificacion), y por eso solo se anade una fila
+ * cada vez (manda la ultima de cada invitado), igual que las capturas.
+ */
+function guardarMedallasDe(usuario, peticion) {
+  const validas = GIMNASIOS_INICIALES.map(function (g) { return g[0]; });
+  const ids = (Array.isArray(peticion.medallas) ? peticion.medallas : [])
+    .map(String)
+    .filter(function (id, i, todas) { return validas.indexOf(id) !== -1 && todas.indexOf(id) === i; });
+
+  hojaMedallas().appendRow([new Date(), usuario.sub, usuario.nombre, ids.join(',')]);
+  return { ok: true };
+}
+
+/** La pestana Medallas, creandola la primera vez que alguien manda una. */
+function hojaMedallas() {
+  return hojaQueSeCreaSola(HOJA_MEDALLAS, ['Fecha', 'Sub', 'Nombre', 'Medallas']);
+}
+
+/** La pestana Puntos, creandola la primera vez que se puntua a alguien. */
+function hojaPuntos() {
+  return hojaQueSeCreaSola(HOJA_PUNTOS, ['Fecha', 'Sub', 'Nombre', 'Reto', 'Puntos']);
+}
+
+function hojaQueSeCreaSola(nombre, cabecera) {
+  const libro = SpreadsheetApp.getActive();
+  let hoja = libro.getSheetByName(nombre);
+  if (hoja) return hoja;
+
+  const candado = LockService.getScriptLock();
+  candado.waitLock(10000);
+  try {
+    hoja = libro.getSheetByName(nombre);
+    if (!hoja) {
+      hoja = libro.insertSheet(nombre);
+      hoja.appendRow(cabecera);
+      hoja.setFrozenRows(1);
+    }
+  } finally {
+    candado.releaseLock();
+  }
+  return hoja;
+}
+
+/**
+ * Los novios ponen a mano los puntos de un reto de PUNTOS_MAXIMOS a un
+ * invitado. Una fila por cada vez, como las medallas: manda la ultima de cada
+ * invitado y reto. Sin puntos (`null`) es quitar la nota que tuviera.
+ */
+function puntuar(usuario, peticion) {
+  if (!esAdmin(usuario)) return { ok: false, error: 'permiso' };
+
+  const reto = String(peticion.reto || '');
+  const maximo = PUNTOS_MAXIMOS[reto];
+  if (maximo === undefined) return { ok: false, error: 'cambios' };
+
+  const sub = String(peticion.jugador || '');
+  if (!sub) return { ok: false, error: 'cambios' };
+
+  let puntos = '';
+  if (peticion.puntos !== null && peticion.puntos !== undefined) {
+    puntos = Number(peticion.puntos);
+    if (!(puntos >= 0 && puntos <= maximo && Math.floor(puntos) === puntos)) {
+      return { ok: false, error: 'cambios' };
+    }
+  }
+
+  hojaPuntos().appendRow([new Date(), sub, String(peticion.nombre || '').slice(0, 80), reto, puntos]);
+  return { ok: true };
+}
+
+/**
+ * Clasificacion para el panel: capturas y medallas de cada invitado.
+ *
+ * Solo la cuenta maestra: lleva los nombres de todos. Se cuenta con las
+ * mismas reglas que la web: de cada hueco manda la ultima fila, y si no
+ * tiene FicheroID es que el invitado la quito.
+ */
+function clasificacion(usuario) {
+  if (!esAdmin(usuario)) return { ok: false, error: 'permiso' };
+
+  const jugadores = {};
+  const jugador = function (sub, nombre, fecha) {
+    if (!jugadores[sub]) jugadores[sub] = { nombre: nombre, huecos: {}, medallas: [], puntos: {}, ultima: 0 };
+    const j = jugadores[sub];
+    if (nombre) j.nombre = nombre;
+    const t = fecha instanceof Date ? fecha.getTime() : 0;
+    if (t > j.ultima) j.ultima = t;
+    return j;
+  };
+
+  hoja()
+    .getDataRange()
+    .getValues()
+    .slice(1)
+    .forEach(function (fila) {
+      if (!fila[1]) return;
+      jugador(String(fila[1]), String(fila[2] || ''), fila[0]).huecos[String(fila[3])] = !!fila[5];
+    });
+
+  const medallas = SpreadsheetApp.getActive().getSheetByName(HOJA_MEDALLAS);
+  if (medallas) {
+    medallas
+      .getDataRange()
+      .getValues()
+      .slice(1)
+      .forEach(function (fila) {
+        if (!fila[1]) return;
+        // Van en orden: la ultima fila de cada invitado pisa a las anteriores.
+        const ids = String(fila[3] || '').split(',').filter(String);
+        jugador(String(fila[1]), String(fila[2] || ''), fila[0]).medallas = ids;
+      });
+  }
+
+  // Los puntos los ponen los novios, no el invitado: no cuentan como su
+  // ultima actividad, y solo se apuntan a quien ya esta en la lista.
+  const puntos = SpreadsheetApp.getActive().getSheetByName(HOJA_PUNTOS);
+  if (puntos) {
+    puntos
+      .getDataRange()
+      .getValues()
+      .slice(1)
+      .forEach(function (fila) {
+        const j = jugadores[String(fila[1])];
+        if (!j || PUNTOS_MAXIMOS[String(fila[3])] === undefined) return;
+        if (fila[4] === '' || fila[4] === null) delete j.puntos[String(fila[3])];
+        else j.puntos[String(fila[3])] = Number(fila[4]);
+      });
+  }
+
+  const lista = Object.keys(jugadores).map(function (sub) {
+    const j = jugadores[sub];
+    const capturas = Object.keys(j.huecos).filter(function (h) { return j.huecos[h]; }).length;
+    return {
+      // El `sub` solo sale hacia las cuentas maestras: lo necesita la
+      // pagina de puntos para saber a quien se le ponen.
+      id: sub,
+      nombre: j.nombre || 'Invitado',
+      capturas: capturas,
+      medallas: j.medallas,
+      puntos: j.puntos,
+      ultima: j.ultima ? new Date(j.ultima).toISOString() : '',
+    };
+  });
+
+  return { ok: true, jugadores: lista };
 }
 
 /** Carpeta del invitado, creandola la primera vez. */

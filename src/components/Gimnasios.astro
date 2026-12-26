@@ -1029,7 +1029,8 @@ const MEDALLAS_DE_LA_LIGA = gimnasios.length;
 </style>
 
 <script>
-  import { CLAVE_MEDALLAS, leerMedallas, guardarMedallas } from '../lib/medallas';
+  import { CLAVE_MEDALLAS, leerMedallas, guardarMedallas, enviarMedallas } from '../lib/medallas';
+  import { EVENTO_SESION } from '../lib/pokedex';
   import {
     cargarRetos,
     retosGuardados,
@@ -1060,6 +1061,23 @@ const MEDALLAS_DE_LA_LIGA = gimnasios.length;
     }
 
     const abierto = (reto: HTMLElement) => reto.dataset.bloqueado === undefined;
+
+    /*
+      Copia de las medallas para la clasificacion (/clasificacion). Se espera un
+      momento despues del ultimo toque: quien marca y desmarca seguido no
+      tiene por que mandar tres peticiones. Solo sale si ha entrado con Google
+      en la Pokedex; si no, `enviarMedallas` no hace nada.
+    */
+    let envioPendiente: ReturnType<typeof setTimeout> | undefined;
+    const programarEnvio = () => {
+      clearTimeout(envioPendiente);
+      envioPendiente = setTimeout(() => void enviarMedallas(conseguidas), 1500);
+    };
+
+    // Al abrir la web, por si se marcaron antes de entrar con Google o sin
+    // cobertura, y en cuanto entre con Google en la Pokedex.
+    programarEnvio();
+    window.addEventListener(EVENTO_SESION, programarEnvio);
 
     /*
       Cuenta atras de los retos que se abren solos a una hora.
@@ -1284,6 +1302,7 @@ const MEDALLAS_DE_LA_LIGA = gimnasios.length;
         else conseguidas[id] = true;
         guardarMedallas(conseguidas);
         pintar();
+        programarEnvio();
       });
 
       // Solo un desplegable abierto a la vez, como en el diseno: la lista es

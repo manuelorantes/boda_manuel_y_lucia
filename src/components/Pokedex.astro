@@ -657,6 +657,21 @@ const huecos = HUECOS.map((h) => {
       );
     }
 
+    /**
+     * Si el servidor ya no reconoce la identidad, se pide entrar otra vez en
+     * vez de ensenar un error: le pasa a quien entro con una version anterior
+     * de la web, cuyo token de Google caduca a la hora. Al volver a entrar se
+     * reintentan solas las fotos pendientes (ver `pedirLogin`).
+     */
+    function caducada(error: unknown): boolean {
+      if (!(error instanceof Error) || error.message !== 'auth') return false;
+      cerrarSesion();
+      usuario = null;
+      pintarSesion();
+      if (capaLogin.hidden) void pedirLogin();
+      return true;
+    }
+
     async function pedirLogin(): Promise<Usuario> {
       capaLogin.hidden = false;
       const destino = capaLogin.querySelector<HTMLElement>('[data-boton-google]')!;
@@ -691,7 +706,8 @@ const huecos = HUECOS.map((h) => {
 
         guardarFotos();
         pintar();
-      } catch {
+      } catch (error) {
+        if (caducada(error)) return;
         mostrarAviso('No hemos podido recuperar tus capturas. Inténtalo con más cobertura.');
         return;
       }
@@ -717,7 +733,7 @@ const huecos = HUECOS.map((h) => {
         // Se queda en el movil y se reintenta al volver a entrar. Guardamos
         // el motivo: un "sin enviar" mudo no deja depurar nada.
         fotos[String(n)] = { dataUrl };
-        ultimoFallo = explicar(error);
+        ultimoFallo = caducada(error) ? '' : explicar(error);
       }
 
       guardarFotos();

@@ -14,6 +14,7 @@
  */
 import Layout from '../layouts/Layout.astro';
 import { GIMNASIOS, BUSCADOS } from '../data/pokedex';
+import { PUNTUABLES } from '../lib/puntuacion';
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 ---
@@ -109,7 +110,15 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
       <p class="aviso" data-aviso hidden></p>
 
       <div class="pie-panel">
-        <a class="boton-solido" href={`${base}/#gimnasios`}>Ver como invitado</a>
+        <a class="boton-solido" href={`${base}/clasificacion/`}>Ver clasificación</a>
+        {
+          PUNTUABLES.map((g) => (
+            <a class="boton-solido" href={`${base}/puntos/`}>
+              Puntuar {g.gimnasio.toLowerCase()}
+            </a>
+          ))
+        }
+        <a class="boton-linea" href={`${base}/#gimnasios`}>Ver como invitado</a>
         <button class="boton-linea" type="button" data-salir>Salir</button>
       </div>
     </div>
@@ -288,8 +297,18 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
       usuario = nuevo;
 
       try {
-        const respuesta = await cargarRetos(nuevo.idToken);
+        const respuesta = await cargarRetos(nuevo);
         if (!respuesta.admin) {
+          // Sin pase, lo normal es que el token de Google haya caducado (dura
+          // una hora) y no que la cuenta no mande: se pide entrar otra vez en
+          // vez de decir "esta cuenta no puede", que asustaria sin motivo.
+          if (!nuevo.sesion) {
+            cerrarSesion();
+            usuario = null;
+            mostrar('entrar');
+            pedirEntrada();
+            return;
+          }
           mostrar('denegado');
           return;
         }

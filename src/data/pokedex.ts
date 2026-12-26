@@ -76,9 +76,10 @@ export const HUECOS: Hueco[] = [
 /**
  * Los gimnasios: retos del dia.
  *
- * Las medallas se marcan a mano y viven solo en el movil del invitado, sin
- * login: si borra los datos del navegador las pierde, y "Campeon de la Liga"
- * se demuestra ensenando el movil.
+ * Las medallas se marcan a mano y viven en el movil del invitado, sin login:
+ * si borra los datos del navegador las pierde, y "Campeon de la Liga" se
+ * demuestra ensenando el movil. Si ha entrado con Google en la Pokedex, ademas
+ * se manda una copia para la clasificacion (/clasificacion) (ver src/lib/medallas.ts).
  *
  * El BLOQUEO, en cambio, no vive aqui ni en el movil: lo manda el Apps Script
  * (pestana `Gimnasios` de la hoja) y es igual para todos. Asi los novios
@@ -141,6 +142,13 @@ export interface Gimnasio {
    * /panel.
    */
   bloqueadoPorDefecto?: boolean;
+  /**
+   * Si el reto no da una medalla de 1 punto en la clasificacion, sino los
+   * puntos que pongan los novios a mano, de 0 a este maximo, desde la pagina
+   * /puntos. La medalla que marque el invitado en su movil no cuenta. Tiene
+   * que coincidir con PUNTOS_MAXIMOS en apps-script/Codigo.gs.
+   */
+  puntosMaximos?: number;
   /**
    * Los Pokemon que hay que encontrar, si el reto va de buscar. La tarjeta
    * pinta un cuadrado por cada uno debajo de la descripcion y cada cuadrado
@@ -216,6 +224,7 @@ export const GIMNASIOS: Gimnasio[] = [
     medalla: { nombre: 'Alma', imagen: 'badge-soul' },
     reto: 'El Desafío Intelectual de Ciudad Luminalia',
     imagen: 'alakazam',
+    puntosMaximos: 5,
     descripcion:
       '«Un Alakazam ha bloqueado el camino con puzles mentales. Solo los entrenadores con gran ' +
       'intelecto podrán pasar. ¡Lleva a tu mesa a la victoria! Este desafío requiere paciencia y ' +

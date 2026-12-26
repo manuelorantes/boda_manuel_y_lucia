@@ -158,6 +158,67 @@ todo el mundo. La respuesta se guarda medio minuto en la caché del script,
 porque ese día la piden todos los móviles a la vez y las ejecuciones
 simultáneas son el recurso escaso.
 
+## La sesión de los invitados
+
+El token de Google **caduca a la hora**, y la boda dura bastante más. Por eso,
+nada más entrar con Google, la web lo cambia por un **pase** propio (acción
+`sesion`) que firma este script y que vale todo el día. Desde ahí, la Pokédex,
+las medallas y el panel se identifican con el pase.
+
+- El pase lleva el `sub`, el nombre y una **huella** (SHA-256) del correo, no el
+  correo: la web sigue sin conocer el correo de nadie. Con esa huella el panel
+  reconoce a las cuentas maestras; quitar un correo de `ADMIN_EMAIL` le retira
+  el mando en el acto.
+- Se firma con la propiedad `SESION_SECRETO`, que **se crea sola** la primera
+  vez. Borrarla o cambiarla invalida todos los pases: cada invitado tendría que
+  volver a entrar con Google una vez.
+- Si el servidor no reconoce la identidad (un pase falso, o el token caducado de
+  quien entró con una versión anterior), la Pokédex y el panel abren el botón de
+  Google en vez de dar un error.
+
+## Medallas y clasificación
+
+Cuando un invitado que ha entrado con Google marca o desmarca una medalla, la
+web manda la lista entera (acción `medallas`). Se guarda en la pestaña
+`Medallas`, que **se crea sola** con el primer envío, añadiendo una fila cada
+vez: manda la última de cada invitado, igual que con las capturas.
+
+| Columna | Para qué |
+|---|---|
+| `Fecha` | Cuándo llegó |
+| `Sub` | Quién, por su identificador de Google |
+| `Nombre` | Su nombre de Google |
+| `Medallas` | Los `id` de los retos conseguidos, separados por comas |
+
+La acción `clasificacion`, solo para las cuentas maestras, junta por invitado
+las capturas de `Capturas` (de cada hueco manda la última fila; sin
+`FicheroID` es que la quitó) y las medallas de `Medallas`. La pinta la página
+`/clasificacion`, a la que se llega con el botón «Ver clasificación» del panel,
+y se refresca cada minuto.
+
+Las medallas se marcan a mano y nadie las comprueba: la clasificación cuenta lo
+que cada uno dice haber hecho.
+
+### Puntos a mano del gimnasio 5
+
+Cada foto y cada medalla valen 1 punto, menos los retos de `PUNTOS_MAXIMOS`
+(hoy solo `alakazam`, el gimnasio 5): ese da de 0 a 5 puntos que ponen los
+novios desde `/puntos`, y la medalla que marque el invitado no cuenta. La
+acción `puntuar`, solo para las cuentas maestras, añade una fila a la pestaña
+`Puntos`, que se crea sola:
+
+| Columna | Para qué |
+|---|---|
+| `Fecha` | Cuándo se puso |
+| `Sub` | A quién |
+| `Nombre` | Su nombre, para leer la hoja a simple vista |
+| `Reto` | El `id` del reto (`alakazam`) |
+| `Puntos` | De 0 a 5. Vacía = se le quitó la nota |
+
+Manda la última fila de cada invitado y reto. El máximo vive en dos sitios que
+tienen que coincidir: `PUNTOS_MAXIMOS` aquí y `puntosMaximos` en
+`src/data/pokedex.ts`. La cuenta de puntos está en `src/lib/puntuacion.ts`.
+
 ## Decisiones que conviene no deshacer
 
 **Las fotos son privadas.** Nunca se comparten por enlace. Cuando alguien entra

@@ -12,6 +12,8 @@ Hecha con [Astro](https://astro.build), estática, mobile-first, publicada en Gi
 | `/` | General | — |
 | `/vip` | VIP | El título dice "Entrada VIP" y el formulario añade la pregunta de alojamiento |
 | `/panel` | — | Panel de los novios para abrir y cerrar retos. **No lo enlaza nada** |
+| `/clasificacion` | — | Clasificación de Pokédex y medallas, solo para las cuentas maestras. Solo la enlaza `/panel` |
+| `/puntos` | — | Puntos a mano (0 a 5) del gimnasio 5, solo para las cuentas maestras. Solo la enlaza `/panel` |
 
 La página general **no contiene ninguna referencia al alojamiento**: el paso ni siquiera
 se renderiza en su HTML.
@@ -82,6 +84,9 @@ src/components/
   Faq.astro                  preguntas frecuentes
   Pie.astro                  ilustración y firma
 src/pages/panel.astro        panel de los novios (abrir y cerrar retos)
+src/pages/clasificacion.astro clasificacion de Pokedex y medallas (solo cuentas maestras)
+src/pages/puntos.astro       puntos a mano del gimnasio 5 (solo cuentas maestras)
+src/lib/puntuacion.ts        como se cuentan los puntos de la clasificacion
 src/data/pokedex.ts          huecos de la Pokédex, gimnasios, buscados y preguntas frecuentes
 src/lib/googleForm.ts        mapeo y envío al Google Form
 src/lib/appsScript.ts        transporte hacia el Apps Script (fotos y retos)
@@ -94,7 +99,9 @@ src/assets/                  PNG originales (Astro los optimiza a WebP)
 
 ## Los gimnasios
 
-Las **medallas** son de cada móvil (`localStorage`) y no salen de ahí. El
+Las **medallas** son de cada móvil (`localStorage`). Si el invitado ha entrado
+con Google en la Pokédex, además se manda una copia al Apps Script para la
+clasificación de `/clasificacion`; sin cuenta se quedan solo en el móvil. El
 **bloqueo** de cada reto, en cambio, es compartido: lo manda el Apps Script
 leyendo la pestaña `Gimnasios` de la hoja, y solo la cuenta maestra lo cambia,
 desde `/panel`.

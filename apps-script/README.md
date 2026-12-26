@@ -201,9 +201,11 @@ que cada uno dice haber hecho.
 
 ### Puntos a mano del gimnasio 5
 
-Cada foto y cada medalla valen 1 punto, menos los retos de `PUNTOS_MAXIMOS`
-(hoy solo `alakazam`, el gimnasio 5): ese da de 0 a 5 puntos que ponen los
-novios desde `/puntos`, y la medalla que marque el invitado no cuenta. La
+Hay dos clasificaciones independientes, que no se suman: la de la **Pokédex**
+(1 punto por foto) y la de los **retos** (1 punto por medalla). La excepción
+son los retos de `PUNTOS_MAXIMOS` (hoy solo `alakazam`, el gimnasio 5): su
+medalla no da nada, y solo cuentan los puntos que ponen los novios desde
+`/puntos`, de 0 a 5 y de medio en medio (2,5 vale). La
 acción `puntuar`, solo para las cuentas maestras, añade una fila a la pestaña
 `Puntos`, que se crea sola:
 
@@ -213,7 +215,7 @@ acción `puntuar`, solo para las cuentas maestras, añade una fila a la pestaña
 | `Sub` | A quién |
 | `Nombre` | Su nombre, para leer la hoja a simple vista |
 | `Reto` | El `id` del reto (`alakazam`) |
-| `Puntos` | De 0 a 5. Vacía = se le quitó la nota |
+| `Puntos` | De 0 a 5, de medio en medio. Vacía = se le quitó la nota |
 
 Manda la última fila de cada invitado y reto. El máximo vive en dos sitios que
 tienen que coincidir: `PUNTOS_MAXIMOS` aquí y `puntosMaximos` en

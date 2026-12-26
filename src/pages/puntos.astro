@@ -48,7 +48,8 @@ const reto = PUNTUABLES[0];
 
     <div class="paso" data-paso="puntos" hidden>
       <p class="explicacion">
-        Toca los puntos de cada persona, de 0 a {reto?.puntosMaximos}. Se guardan al momento. Para
+        Toca los puntos de cada persona, de 0 a {reto?.puntosMaximos}, con medios puntos. Son los
+        únicos que cuentan en este reto: marcar la medalla no da nada. Se guardan al momento; para
         quitarlos, toca otra vez el mismo número.
       </p>
 
@@ -70,8 +71,8 @@ const reto = PUNTUABLES[0];
       </ul>
 
       <p class="pie-capturas">
-        Salen todos los que han entrado con Google en la Pokédex. «Ha marcado la medalla» es que la ha
-        tocado en su móvil: no cuenta, solo sirve de pista.
+        Salen todos los que han entrado con Google en la Pokédex. «Marcó la medalla» es que la ha
+        tocado en su móvil: solo sirve de pista para saber quién ha hecho el reto.
       </p>
 
       <p class="aviso" data-aviso hidden></p>
@@ -93,6 +94,7 @@ const reto = PUNTUABLES[0];
   import { identificarse, usuarioGuardado, cerrarSesion, type Usuario } from '../lib/pokedex';
   import { explicar } from '../lib/appsScript';
   import { cargarClasificacion, puntuar, type Jugador } from '../lib/retos';
+  import { cifra, notasPosibles } from '../lib/puntuacion';
 
   const seccion = document.querySelector<HTMLElement>('.pagina');
   const lista = document.querySelector<HTMLUListElement>('[data-puntuaciones]');
@@ -157,7 +159,7 @@ const reto = PUNTUABLES[0];
           if (j.medallas.includes(reto)) {
             const pista = document.createElement('span');
             pista.className = 'pista';
-            pista.textContent = 'Ha marcado la medalla';
+            pista.textContent = 'Marcó la medalla (no puntúa)';
             texto.append(pista);
           }
 
@@ -166,11 +168,11 @@ const reto = PUNTUABLES[0];
           botones.setAttribute('role', 'group');
           botones.setAttribute('aria-label', `Puntos de ${j.nombre}`);
 
-          for (let n = 0; n <= maximo; n++) {
+          for (const n of notasPosibles(maximo)) {
             const boton = document.createElement('button');
             boton.type = 'button';
             boton.className = 'nota';
-            boton.textContent = String(n);
+            boton.textContent = cifra(n);
             boton.setAttribute('aria-pressed', String(nota === n));
             if (enVuelo.has(j.id) && nota === n) boton.dataset.guardando = '';
             boton.addEventListener('click', () => void poner(j, nota === n ? null : n));
@@ -522,8 +524,9 @@ const reto = PUNTUABLES[0];
     background: transparent;
     color: var(--dorado-oscuro);
     font-family: inherit;
-    font-size: 18px;
+    font-size: 16px;
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
     cursor: pointer;
   }
 

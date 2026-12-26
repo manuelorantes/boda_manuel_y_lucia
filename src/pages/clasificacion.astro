@@ -1,7 +1,8 @@
 ---
 /**
- * Clasificacion de la boda: capturas de la Pokedex y medallas de cada
- * invitado. Solo para las cuentas maestras.
+ * Las dos clasificaciones de la boda, independientes: la de la Pokedex
+ * (fotos) y la de los retos (medallas y puntos a mano). No se suman. Solo
+ * para las cuentas maestras.
  *
  * Como /panel, NADA de la invitacion enlaza aqui; solo el boton del panel. Y
  * la URL tampoco protege nada: los nombres los da el Apps Script, que solo
@@ -16,9 +17,8 @@ import { HUECOS } from '../data/pokedex';
 import { PUNTUABLES } from '../lib/puntuacion';
 
 // "gimnasio 5" para el pie: los novios conocen los retos por su numero.
-const puntuables = PUNTUABLES.map((g) => `${g.gimnasio.toLowerCase()} (de 0 a ${g.puntosMaximos})`).join(
-  ' y ',
-);
+const puntuables = PUNTUABLES.map((g) => g.gimnasio.toLowerCase()).join(' y ');
+const maximoPuntuable = PUNTUABLES[0]?.puntosMaximos ?? 0;
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 ---
@@ -35,7 +35,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 
     <div class="titulo">
       <h1>Clasificación</h1>
-      <p class="subtitulo" data-quien>Pokédex y medallas</p>
+      <p class="subtitulo" data-quien>Pokédex y retos</p>
     </div>
 
     <div class="paso" data-paso="entrar">
@@ -57,19 +57,22 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
         <span data-cuenta-jugadores></span>
       </div>
 
-      <div class="orden" role="group" aria-label="Ordenar la clasificación">
-        <button class="boton-orden" type="button" data-orden="total" aria-pressed="true">Total</button>
-        <button class="boton-orden" type="button" data-orden="capturas" aria-pressed="false">Pokédex</button>
-        <button class="boton-orden" type="button" data-orden="medallas" aria-pressed="false">Medallas</button>
+      <div class="orden" role="group" aria-label="Qué clasificación ver">
+        <button class="boton-orden" type="button" data-orden="pokedex" aria-pressed="true">Pokédex</button>
+        <button class="boton-orden" type="button" data-orden="retos" aria-pressed="false">Retos</button>
       </div>
 
       <ol class="clasificacion" data-clasificacion data-huecos={HUECOS.length}>
       </ol>
 
-      <p class="pie-capturas" data-pie-clasificacion>
-        Cada foto de la Pokédex (hay {HUECOS.length}) y cada medalla valen 1 punto, menos el
-        {puntuables}, que puntuáis vosotros desde el panel. Las medallas solo cuentan si el invitado
-        ha entrado con Google en la Pokédex.
+      <p class="pie-capturas" data-pie="pokedex">
+        Cada foto de la Pokédex vale 1 punto, de {HUECOS.length}. Es una clasificación aparte: no se
+        suma con la de los retos.
+      </p>
+      <p class="pie-capturas" data-pie="retos" hidden>
+        Cada medalla vale 1 punto, menos la del {puntuables}: esa no puntúa por marcarla, solo con los
+        puntos que le pongáis desde el panel (de 0 a {maximoPuntuable}, con medios). Las medallas solo
+        llegan si el invitado ha entrado con Google en la Pokédex.
       </p>
 
       <div class="acciones">
@@ -93,10 +96,10 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
   import { cargarClasificacion, type Jugador } from '../lib/retos';
   import {
     PUNTUABLES,
-    MAXIMO_GIMNASIOS,
+    MAXIMO_RETOS,
     medallasNormales,
-    puntosDeGimnasios,
-    puntosTotales,
+    puntosDeRetos,
+    cifra,
   } from '../lib/puntuacion';
 
   const seccion = document.querySelector<HTMLElement>('.pagina');
@@ -127,12 +130,14 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
     const botonesOrden = [...seccion.querySelectorAll<HTMLButtonElement>('[data-orden]')];
     const totalHuecos = Number(lista?.dataset.huecos) || 0;
 
-    type Orden = 'total' | 'capturas' | 'medallas';
-    let orden: Orden = 'total';
+    const pies = [...seccion.querySelectorAll<HTMLElement>('[data-pie]')];
+
+    // Dos clasificaciones que no se mezclan: cada pestana ordena por lo suyo.
+    type Orden = 'pokedex' | 'retos';
+    let orden: Orden = 'pokedex';
     let jugadores: Jugador[] = [];
 
-    const puntos = (j: Jugador) =>
-      orden === 'capturas' ? j.capturas : orden === 'medallas' ? puntosDeGimnasios(j) : puntosTotales(j);
+    const puntos = (j: Jugador) => (orden === 'pokedex' ? j.capturas : puntosDeRetos(j));
 
     const horaCorta = new Intl.DateTimeFormat('es-ES', {
       timeZone: 'Europe/Madrid',
@@ -175,20 +180,22 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
           cifras.className = 'cifras';
           const total = document.createElement('span');
           total.className = 'total';
-          total.textContent = `${puntos(j)} ${puntos(j) === 1 ? 'punto' : 'puntos'}`;
-          const pokedex = document.createElement('span');
-          pokedex.textContent = `${j.capturas}/${totalHuecos} Pokédex`;
-          const gimnasios = document.createElement('span');
-          // "4 medallas · G5 3/5": las normales y, aparte, lo puntuado a mano.
-          const aMano = PUNTUABLES.map((g) => {
-            const numero = g.gimnasio.replace(/\D/g, '');
-            const nota = j.puntos[g.id];
-            return `G${numero} ${nota === undefined ? '—' : nota}/${g.puntosMaximos}`;
-          });
-          const normales = medallasNormales(j);
-          gimnasios.textContent = [`${normales} ${normales === 1 ? 'medalla' : 'medallas'}`, ...aMano].join(' · ');
-          gimnasios.title = `Sobre ${MAXIMO_GIMNASIOS} puntos de gimnasios`;
-          cifras.append(total, pokedex, gimnasios);
+          total.textContent = `${cifra(puntos(j))} ${puntos(j) === 1 ? 'punto' : 'puntos'}`;
+          const detalle = document.createElement('span');
+          if (orden === 'pokedex') {
+            detalle.textContent = `${j.capturas}/${totalHuecos} fotos`;
+          } else {
+            // "4 medallas · G5 2,5/5": las normales y, aparte, lo puntuado a mano.
+            const aMano = PUNTUABLES.map((g) => {
+              const numero = g.gimnasio.replace(/\D/g, '');
+              const nota = j.puntos[g.id];
+              return `G${numero} ${nota === undefined ? '—' : cifra(nota)}/${g.puntosMaximos}`;
+            });
+            const normales = medallasNormales(j);
+            detalle.textContent = [`${normales} ${normales === 1 ? 'medalla' : 'medallas'}`, ...aMano].join(' · ');
+            detalle.title = `Sobre ${MAXIMO_RETOS} puntos`;
+          }
+          cifras.append(total, detalle);
 
           fila.append(numero, nombre, cifras);
           return fila;
@@ -227,6 +234,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
       boton.addEventListener('click', () => {
         orden = boton.dataset.orden as Orden;
         botonesOrden.forEach((b) => b.setAttribute('aria-pressed', String(b === boton)));
+        pies.forEach((p) => (p.hidden = p.dataset.pie !== orden));
         pintarClasificacion();
       });
     });

@@ -430,7 +430,7 @@ function hojaQueSeCreaSola(nombre, cabecera) {
 
 /**
  * Los novios ponen a mano los puntos de un reto de PUNTOS_MAXIMOS a un
- * invitado. Una fila por cada vez, como las medallas: manda la ultima de cada
+ * invitado, de 0 al maximo y de medio en medio punto. Una fila por cada vez, como las medallas: manda la ultima de cada
  * invitado y reto. Sin puntos (`null`) es quitar la nota que tuviera.
  */
 function puntuar(usuario, peticion) {
@@ -446,7 +446,8 @@ function puntuar(usuario, peticion) {
   let puntos = '';
   if (peticion.puntos !== null && peticion.puntos !== undefined) {
     puntos = Number(peticion.puntos);
-    if (!(puntos >= 0 && puntos <= maximo && Math.floor(puntos) === puntos)) {
+    // De medio en medio punto: 0, 0.5, 1 ... hasta el maximo.
+    if (!(puntos >= 0 && puntos <= maximo && Math.floor(puntos * 2) === puntos * 2)) {
       return { ok: false, error: 'cambios' };
     }
   }

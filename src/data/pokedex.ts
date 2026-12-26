@@ -144,7 +144,7 @@ export interface Gimnasio {
   bloqueadoPorDefecto?: boolean;
   /**
    * Si el reto no da una medalla de 1 punto en la clasificacion, sino los
-   * puntos que pongan los novios a mano, de 0 a este maximo, desde la pagina
+   * puntos que pongan los novios a mano, de 0 a este maximo (con medios), desde la pagina
    * /puntos. La medalla que marque el invitado en su movil no cuenta. Tiene
    * que coincidir con PUNTOS_MAXIMOS en apps-script/Codigo.gs.
    */
